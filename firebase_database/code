@@ -1,0 +1,115 @@
+#include <Wire.h>
+#include <DHT.h>
+#include <MPU6050_light.h>
+#include <WiFi.h>
+#include <FirebaseESP32.h>  
+
+#define DHTPIN      4
+#define DHTTYPE     DHT11
+#define PULSE_PIN   34
+#define GSR_PIN     35
+
+#define WIFI_SSID "Rama_5"
+#define WIFI_PASSWORD "12345678"
+
+#define FIREBASE_HOST "https://mental-health-monitoring-4b634-default-rtdb.asia-southeast1.firebasedatabase.app/"
+#define FIREBASE_AUTH "AIzaSyATfg0EjeJqrB6wldYsR1peOzzWfs1eXSo"
+
+
+FirebaseData fbdo;
+FirebaseConfig config;
+FirebaseAuth auth;
+
+int counter = 0;
+
+DHT dht(DHTPIN, DHTTYPE);
+MPU6050 mpu(Wire);
+
+float temperature, humidity;
+int pulseValue, gsrValue;
+float accX, accY, accZ;
+float gyroX, gyroY, gyroZ;
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  dht.begin();
+  Wire.begin();
+  byte status = mpu.begin();
+  if (status != 0) {
+    Serial.println("MPU6050 not connected");
+    while (1);
+  }
+  mpu.calcGyroOffsets();
+
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  Serial.print("Connecting to WiFi");
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+  Serial.println("\n✅ WiFi connected");
+
+  config.database_url = FIREBASE_HOST;
+  config.signer.tokens.legacy_token = FIREBASE_AUTH;
+  Firebase.begin(&config, &auth);
+  Firebase.reconnectWiFi(true);
+
+  Serial.println("✅ Firebase Initialized");
+  Firebase.reconnectWiFi(true);
+}
+
+void loop() {
+  temperature = dht.readTemperature();
+  humidity = dht.readHumidity();
+  if (isnan(temperature) || isnan(humidity)) {
+    temperature = -1;
+    humidity = -1;
+  }
+
+  pulseValue = analogRead(PULSE_PIN);
+  gsrValue = analogRead(GSR_PIN);
+
+  mpu.update();
+  accX = mpu.getAccX();
+  accY = mpu.getAccY();
+  accZ = mpu.getAccZ();
+  gyroX = mpu.getGyroX();
+  gyroY = mpu.getGyroY();
+  gyroZ = mpu.getGyroZ();
+
+  Serial.print("Temperature:"); Serial.print(temperature); Serial.print(",");
+  Serial.print("Humidity:"); Serial.print(humidity); Serial.print(",");
+  Serial.print("Pulse:"); Serial.print(pulseValue); Serial.print(",");
+  Serial.print("GSR:"); Serial.print(gsrValue); Serial.print(",");
+  Serial.print("AccX:"); Serial.print(accX, 2); Serial.print(",");
+  Serial.print("AccY:"); Serial.print(accY, 2); Serial.print(",");
+  Serial.print("AccZ:"); Serial.print(accZ, 2); Serial.print(",");
+  Serial.print("GyroX:"); Serial.print(gyroX, 2); Serial.print(",");
+  Serial.print("GyroY:"); Serial.print(gyroY, 2); Serial.print(",");
+  Serial.print("GyroZ:"); Serial.println(gyroZ, 2);
+
+  String path = "/test/entry_" + String(counter++);
+  FirebaseJson json;
+  json.set("temperature", temperature);
+  json.set("humidity", humidity);
+  json.set("pulse", pulseValue);
+  json.set("gsr", gsrValue);
+  json.set("accX", accX);
+  json.set("accY", accY);
+  json.set("accZ", accZ);
+  json.set("gyroX", gyroX);
+  json.set("gyroY", gyroY);
+  json.set("gyroZ", gyroZ);
+  json.set("timestamp", millis());
+
+  if (Firebase.ready() && Firebase.setJSON(fbdo, path, json)) {
+    Serial.println("Data sent to Firebase");
+  } else {
+    Serial.print("Failed to send: ");
+    Serial.println(fbdo.errorReason());
+  }
+
+  delay(1000);
+}
